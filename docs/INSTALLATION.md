@@ -17,7 +17,7 @@ python --version
 ### Step 2: Clone the Project
 Clone this repository to your host computer:
 ```bash
-git clone https://github.com/aryan/Controller.git
+git clone https://github.com/IlIGODIlI/Controller.git
 cd Controller
 ```
 
@@ -65,16 +65,16 @@ Run the PyInstaller compiler targeting `src/server.py`. We need to ensure that t
 
 *   **Windows (PowerShell)**:
     ```powershell
-    pyinstaller --onefile --noconsole --add-data "src/client/index.html;src/client" src/server.py
+    pyinstaller --onefile --add-data "src/client/index.html;src/client" src/server.py
     ```
 *   **macOS / Linux**:
     ```bash
-    pyinstaller --onefile --noconsole --add-data "src/client/index.html:src/client" src/server.py
+    pyinstaller --onefile --add-data "src/client/index.html:src/client" src/server.py
     ```
 
 *Note on flags:*
 *   `--onefile`: Packages the application into a single self-contained executable file.
-*   `--noconsole`: Hides the console command prompt window when the server runs. (Remove this flag during debugging to see log outputs).
+*   Keep the console window. It shows the pairing address.
 *   `--add-data`: Bundles the `index.html` file into the relative virtual directory of the packed binary.
 
 ### Step 3: Find the Executable
@@ -84,27 +84,8 @@ Once packaging completes:
 
 ---
 
-## 3. Deploying the Mobile Clients
+## 3. Connecting a phone
 
-You can connect to the server using either the Native Android App or the Web-Based Controller.
-
-### Option A: Sideloading the Android APK
-The project contains pre-compiled Android release packages in the `/releases` folder.
-
-1.  Extract the ZIP file `releases/ROV_V_2.4.5.zip` to locate `rov_1.3.apk`.
-2.  Transfer the `rov_1.3.apk` file to your Android phone.
-3.  Open the APK file on your device.
-4.  If prompted with a warning stating "Install blocked: Unverified Developer," grant the system permission to install from unknown sources.
-5.  Install and launch the **ROV** app.
-6.  Ensure your phone's Wi-Fi is turned on and connected to the same network as your PC.
-7.  Tap **Scan** inside the app and scan the QR code displayed on your PC monitor.
-
-### Option B: Zero-Installation Web Controller
-No app installation is required to use this option!
-
-1.  Make sure your mobile phone is connected to the same local Wi-Fi network as the PC.
-2.  Open any browser on your phone (Chrome, Safari, Firefox).
-3.  Type in the Web Client URL printed in your PC's terminal when starting the server. For example:
-    `http://192.168.1.10:8765`
-4.  The browser will load the touch-keyboard interface and automatically link to the controller server.
-5.  *Tip*: Add the page to your phone's home screen (using the browser's "Add to Home Screen" option) to use it as a fullscreen standalone web-app!
+1. Connect the phone to the same Wi-Fi as the PC.
+2. Scan the QR code, or type the full address the server prints, including the `?token=...` part.
+3. Bookmarks stop working after a restart, because each run creates a new code.

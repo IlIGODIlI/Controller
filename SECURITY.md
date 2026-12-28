@@ -7,11 +7,11 @@ We take the security of the **ROV Remote Controller** seriously. This document o
 ## ⚠️ Important Deployment Warning
 
 > [!WARNING]
-> **ROV communicates unencrypted (plain HTTP and raw WebSockets) over your local area network (LAN).** It does not implement Transport Layer Security (TLS/WSS) or authentication mechanisms.
+> **ROV communicates unencrypted (plain HTTP and raw WebSockets) over your local area network (LAN).** Clients must present a pairing code that changes on every run, and pages from other websites are refused. There is no TLS, so someone who can capture traffic on your network could read the code.
 >
 > *   **Do NOT run this server on public or untrusted networks** (such as coffee shop Wi-Fi or public hotspots).
-> *   Anyone on the same network who discovers the server port could send simulated keystroke events to control your host PC.
-> *   Keep your QR code private; sharing it exposes your local IP address.
+> *   Anyone who has the printed address can type on your PC until you stop the server.
+> *   Keep the QR code private. It contains the pairing code.
 
 ---
 
@@ -21,7 +21,8 @@ Only the latest major release receives active security patches.
 
 | Version | Supported |
 | :--- | :--- |
-| 3.x.x (Modernized) |  Yes |
+| 4.x.x | Yes |
+| 3.x.x | ❌ No (no pairing) |
 | 2.x.x | ❌ No |
 | 1.x.x | ❌ No |
 

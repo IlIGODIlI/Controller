@@ -27,17 +27,16 @@ WebSocket latency is highly dependent on your local wireless signal.
 *   Close high-bandwidth background apps on your phone or PC (torrents, video streaming, downloads).
 *   Alternatively, turn on your Android phone's **Wi-Fi Hotspot**, connect your PC to the hotspot network, and run the server. This bypasses the router entirely, resulting in sub-millisecond response times!
 
-### Q: Why do keys get stuck occasionally?
-If a key gets "stuck" in the down position on your PC:
-*   This can occur if a network dropout happens exactly when you release a key on the phone, preventing the `up:<key>` message from arriving.
-*   Simply tap/press the stuck key again on the controller keyboard. This sends a new down/up sequence, resetting the state of that key in PyAutoGUI.
-*   In the modernized Web Client (`src/client/index.html`), we have added safety event handlers (`mouseleave`, `touchcancel`) to ensure mouse drags and interrupted touch sweeps release the key automatically.
+### Q: Can keys get stuck?
+They shouldn't. The server releases a phone's keys when it disconnects, which can take up to about 10 seconds if Wi-Fi drops without warning. If a key ever stays down, press it once on your real keyboard and please open an issue.
+
+### Q: The page says "Not paired"
+The address is missing its code, or the server was restarted. Scan the new QR code.
 
 ---
 
 ## 🛡️ Warnings & Security
 
 ### Q: Why does my browser or antivirus flag the mobile app or server?
-*   **Android APK**: Sideloading any application that is not distributed via the Google Play Store prompts a security alert. This is standard behavior. The APK does not request any dangerous system permissions (only Internet and Camera, which are needed to connect and scan the QR code).
 *   **Windows server.exe**: Executables compiled with PyInstaller are sometimes flagged as false positives by antivirus scanners. This is because PyInstaller bundles all files into a self-extracting archive, which resembles malware structure to basic signature scanners. The source code is 100% open-source and reviewable in [src/server.py](../src/server.py). You can avoid warnings by running the server directly from source code using standard Python.
 *   **Keystroke simulation**: Security software may flag python's `pyautogui` because it can inject system-wide keyboard events. This is the core functionality of ROV, and is fully safe when used in your local network.

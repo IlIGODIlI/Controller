@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ---
 
+## [4.0.0] - 2026-12-28
+
+### Security
+*   Clients need a pairing code that changes on every run. Connections from other websites are refused.
+*   Only the keys on the controller page can be pressed.
+
+### Fixed
+*   Keys are released when a phone disconnects.
+*   The server now answers pings, so the latency display works.
+
+### Removed
+*   Build output. The Android instructions are gone too, because the bundled APK files were empty.
+
+---
+
 ## [3.0.0] - 2026-07-14
 
 This release represents a complete architectural modernization and structural overhaul of the repository.

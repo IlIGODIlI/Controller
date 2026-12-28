@@ -37,8 +37,7 @@ The system comprises two major components:
     *   Binds a socket listener that acts as both an HTTP static fileserver (to serve the Web Client) and a WebSocket server.
     *   Interacts with PyAutoGUI to feed simulated keystrokes into the operating system's global input queue.
 2.  **Controller Clients**:
-    *   **Android App**: A compiled Flutter application that provides gamepad UI controls and scans QR codes to connect.
-    *   **Web Client**: A browser-rendered touch layout optimized for mobile screens. Serves as a zero-installation alternative to the APK.
+    *   **Web Client**: A browser-rendered touch layout optimized for mobile screens.
 
 ---
 
@@ -48,7 +47,7 @@ The Python backend achieves extreme ease-of-use by running both the HTTP server 
 
 When a client initiates a TCP connection:
 1.  The `websockets.serve` hook intercepts the initial HTTP request via `process_request`.
-2.  **WebSocket Handshake**: If the request contains the HTTP headers `Upgrade: websocket`, the handler returns `None`. This lets the websockets framework execute the standard RFC 6455 handshake, upgrading the connection.
+2.  **WebSocket Handshake**: If the request contains the HTTP headers `Upgrade: websocket`, the server checks the pairing token and the `Origin` header. If either is wrong it answers `401` or `403`. Otherwise it returns `None`, which lets the websockets framework execute the standard RFC 6455 handshake, upgrading the connection.
 3.  **HTTP Request**: If the `Upgrade` header is missing, the request is handled as a standard HTTP GET. If the path matches `/` or `/index.html`, the server reads `src/client/index.html` from the disk and responds with status `200 OK` and a `text/html` body. Otherwise, it returns `404 Not Found`.
 
 ---
@@ -58,10 +57,11 @@ When a client initiates a TCP connection:
 All runtime control data is transmitted over WebSocket frame packets to minimize overhead.
 
 ### Connection Handshake
-On startup, the server resolves the local IP address (typically `192.168.x.x` or `10.x.x.x`) and generates a WebSocket URI:
+On startup, the server creates a random token and prints a page address:
 ```text
-ws://<LOCAL_IP>:<PORT>
+http://<LOCAL_IP>:<PORT>/?token=<TOKEN>
 ```
+The page then opens `ws://<LOCAL_IP>:<PORT>/?token=<TOKEN>`.
 
 ### Event Messaging Schema
 All events sent from the client to the server are formatted as UTF-8 text strings:
@@ -72,7 +72,7 @@ Format:
 <action>:<key_identifier>
 ```
 *   `action`: Can be `down` (representing key down/press) or `up` (representing key up/release).
-*   `key_identifier`: A string mapped to a physical key. This identifier must be a valid key name supported by PyAutoGUI (e.g. `w`, `a`, `space`, `enter`, `shift`, `left`, `right`).
+*   `key_identifier`: A string mapped to a physical key. Only keys in `ALLOWED_KEYS` in `src/server.py` are accepted. A test keeps that list equal to the keys on the page.
 
 *Example Payload*:
 ```text
@@ -101,3 +101,4 @@ On the host machine, simulated key events are injected using **PyAutoGUI**.
     pyautogui.PAUSE = 0
     ```
 *   **Stateful Injection**: The keyboard buttons send separate `down` and `up` events. The server calls `pyautogui.keyDown(key)` and `pyautogui.keyUp(key)` in response. This allows the host OS to recognize held-down keys (e.g., holding arrow keys to run or jump in games).
+*   **Releasing keys**: The server remembers which client holds each key. When a client disconnects, its keys are released. If two phones hold the same key, it stays down until both let go.

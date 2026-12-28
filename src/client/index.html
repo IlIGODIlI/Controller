@@ -551,6 +551,9 @@
         let pingIntervalTimer = null;
         let currentUrl = "";
 
+        // The pairing code comes from the address printed by the server
+        const token = new URLSearchParams(window.location.search).get('token') || '';
+
         // Track active mouse-pressed key to prevent sticky keys on mouseleave
         let mousePressedKey = null;
 
@@ -568,6 +571,10 @@
 
         // Setup auto-detection of host from location bar
         window.addEventListener('DOMContentLoaded', () => {
+            if (!token) {
+                updateStatus('disconnected', 'Not paired. Scan the QR code on your PC');
+                return;
+            }
             const hostname = window.location.hostname;
             const port = window.location.port || "8765";
             
@@ -610,6 +617,7 @@
         // Initialize WebSocket Connection
         function initConnection(ip, port) {
             if (socket) {
+                socket.onclose = null; // otherwise the old socket schedules its own reconnect
                 socket.close();
             }
             
@@ -617,12 +625,12 @@
             clearInterval(pingIntervalTimer);
             
             const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-            currentUrl = `${protocol}//${ip}:${port}`;
+            currentUrl = `${protocol}//${ip}:${port}`;  // shown on screen, so without the code
             
             updateStatus('connecting', `Connecting...`);
             
             try {
-                socket = new WebSocket(currentUrl);
+                socket = new WebSocket(`${currentUrl}/?token=${encodeURIComponent(token)}`);
                 
                 socket.onopen = () => {
                     updateStatus('connected', `Connected`);
@@ -690,6 +698,15 @@
                 socket.send(`${command}:${key}`);
             }
         }
+
+        // Switching apps mid-press gives no touchend, so let go of everything
+        document.addEventListener('visibilitychange', () => {
+            if (!document.hidden) return;
+            document.querySelectorAll('.key.active').forEach((element) => {
+                element.classList.remove('active');
+                sendEvent('up', element.getAttribute('data-key'));
+            });
+        });
 
         // Setup Key interaction handlers (Touch & Click Support)
         keys.forEach(keyElement => {

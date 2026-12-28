@@ -1,178 +1,190 @@
+"""ROV: turns a phone's browser into a keyboard for this PC.
+
+One port serves both the controller page (HTTP) and the key events (WebSocket).
+Each run creates a pairing code. Only a client that knows it can press keys.
+"""
+
 import argparse
 import asyncio
 import logging
-import os
+import secrets
 import socket
+import string
 import sys
-import pyautogui
-import qrcode
+from http import HTTPStatus
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
 import websockets
-from websockets.http11 import Response
 from websockets.datastructures import Headers
+from websockets.http11 import Response
 
-# Configure PyAutoGUI settings
-pyautogui.PAUSE = 0
-pyautogui.FAILSAFE = False
-
-# Setup logging configuration (using ASCII characters for Windows compatibility)
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(message)s",
-    handlers=[
-        logging.StreamHandler(sys.stdout)
-    ]
-)
 logger = logging.getLogger("ROVServer")
 
+CLIENT_PAGE = Path(__file__).parent / "client" / "index.html"
+
+# Only the keys the controller page offers. Without this list, a client could
+# press anything the operating system understands, including shortcut keys.
+ALLOWED_KEYS = frozenset(string.ascii_lowercase + string.digits) | {
+    "shift",
+    "backspace",
+    "left",
+    "down",
+    "up",
+    "right",
+    "space",
+    "enter",
+}
+
+
+def system_keyboard():
+    """Imported on use, because pyautogui needs a display and tests don't have one."""
+    import pyautogui
+
+    pyautogui.PAUSE = 0
+    pyautogui.FAILSAFE = False
+    return pyautogui
+
+
 def get_local_ip():
-    """Detects the host's local IP address by attempting an outgoing connection."""
-    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    try:
-        # Does not send actual packets, just establishes local socket path
-        s.connect(("8.8.8.8", 80))
-        ip = s.getsockname()[0]
-    except Exception:
-        ip = "127.0.0.1"
-    finally:
-        s.close()
-    return ip
+    """Find this PC's address on the local network. No packet is actually sent."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        try:
+            s.connect(("8.8.8.8", 80))
+            return s.getsockname()[0]
+        except OSError:
+            return "127.0.0.1"
 
-def make_process_request(client_html_path):
-    """Factory to create a process_request handler with access to client_html_path."""
-    async def process_request(connection, request):
-        # If the client requested a WebSocket upgrade, let the default handshake handle it
-        if "upgrade" in request.headers:
-            return None
-        
-        path = request.path
-        # Serve the web client for root or index.html requests
-        if path in ("/", "/index.html", "/client"):
-            if not os.path.exists(client_html_path):
-                err_msg = f"Client interface file not found at {client_html_path}.".encode("utf-8")
-                return Response(
-                    status_code=404,
-                    reason_phrase="Not Found",
-                    headers=Headers([
-                        ("Content-Type", "text/plain; charset=utf-8"),
-                        ("Content-Length", str(len(err_msg))),
-                        ("Connection", "close")
-                    ]),
-                    body=err_msg
-                )
-            try:
-                with open(client_html_path, "r", encoding="utf-8") as f:
-                    body = f.read().encode("utf-8")
-                return Response(
-                    status_code=200,
-                    reason_phrase="OK",
-                    headers=Headers([
-                        ("Content-Type", "text/html; charset=utf-8"),
-                        ("Content-Length", str(len(body))),
-                        ("Connection", "close")
-                    ]),
-                    body=body
-                )
-            except Exception as e:
-                err_msg = f"Error reading client interface: {str(e)}".encode("utf-8")
-                return Response(
-                    status_code=500,
-                    reason_phrase="Internal Server Error",
-                    headers=Headers([
-                        ("Content-Type", "text/plain; charset=utf-8"),
-                        ("Content-Length", str(len(err_msg))),
-                        ("Connection", "close")
-                    ]),
-                    body=err_msg
-                )
-        
-        # 404 Not Found for any other HTTP requests
-        body = b"Not Found"
-        return Response(
-            status_code=404,
-            reason_phrase="Not Found",
-            headers=Headers([
-                ("Content-Type", "text/plain; charset=utf-8"),
+
+def respond(status, body, content_type="text/plain"):
+    return Response(
+        status.value,
+        status.phrase,
+        Headers(
+            [
+                ("Content-Type", f"{content_type}; charset=utf-8"),
                 ("Content-Length", str(len(body))),
-                ("Connection", "close")
-            ]),
-            body=body
-        )
-    return process_request
+                ("Referrer-Policy", "no-referrer"),  # the page address holds the code
+                ("Cache-Control", "no-store"),
+                ("Connection", "close"),
+            ]
+        ),
+        body,
+    )
 
-async def handler(websocket):
-    """Handles WebSocket controller sessions."""
-    client_address = websocket.remote_address
-    logger.info(f"Phone connected from {client_address[0]}:{client_address[1]}")
+
+class RemoteKeyboard:
+    def __init__(self, keyboard, token):
+        self.keyboard = keyboard
+        self.token = token
+        self.holders = {}  # key -> clients currently holding it
+
+    # -- access ---------------------------------------------------------------
+
+    def is_paired(self, path):
+        given = parse_qs(urlsplit(path).query).get("token", [""])[0]
+        return secrets.compare_digest(given.encode(), self.token.encode())
+
+    async def process_request(self, _connection, request):
+        """Runs before any WebSocket is accepted. Returning None allows the upgrade."""
+        if "upgrade" in request.headers:
+            origin = request.headers.get("Origin")
+            if origin and urlsplit(origin).netloc != request.headers.get("Host"):
+                return respond(HTTPStatus.FORBIDDEN, b"Wrong origin")
+            if not self.is_paired(request.path):
+                return respond(HTTPStatus.UNAUTHORIZED, b"Not paired")
+            return None
+
+        if urlsplit(request.path).path in ("/", "/index.html"):
+            return respond(HTTPStatus.OK, CLIENT_PAGE.read_bytes(), "text/html")
+        return respond(HTTPStatus.NOT_FOUND, b"Not found")
+
+    # -- keys -------------------------------------------------------------------
+
+    def press(self, client, key):
+        holders = self.holders.setdefault(key, set())
+        if not holders:
+            self.keyboard.keyDown(key)
+        holders.add(client)
+
+    def release(self, client, key):
+        holders = self.holders.get(key, set())
+        if client in holders:
+            holders.remove(client)
+            if not holders:
+                self.keyboard.keyUp(key)
+
+    def release_all(self, client):
+        for key in list(self.holders):
+            self.release(client, key)
+
+    async def handle(self, websocket):
+        logger.info("Phone connected from %s", websocket.remote_address[0])
+        try:
+            async for message in websocket:
+                if message == "ping":
+                    await websocket.send("pong")
+                    continue
+                command, _, key = str(message).partition(":")
+                if key not in ALLOWED_KEYS or command not in ("down", "up"):
+                    logger.warning("Ignored an unknown message")
+                elif command == "down":
+                    self.press(websocket, key)
+                else:
+                    self.release(websocket, key)
+        except websockets.ConnectionClosedError:
+            pass  # phones drop off Wi-Fi all the time
+        finally:
+            # A phone that disappears mid-press must not leave a key held down
+            self.release_all(websocket)
+            logger.info("Phone disconnected")
+
+    def serve(self, host, port):
+        return websockets.serve(
+            self.handle,
+            host,
+            port,
+            ping_interval=5,
+            ping_timeout=5,
+            max_size=64,  # the longest valid message is 14 characters
+            process_request=self.process_request,
+        )
+
+
+def show_qr(url):
     try:
-        async for message in websocket:
-            # Skip keep-alive ping messages
-            if message == "ping":
-                continue
-            
-            # Message formatting verification (command:key)
-            if ":" not in message:
-                logger.warning(f"Malformed message received: {message}")
-                continue
-            
-            command, key = message.split(":", 1)
-            
-            if command == "down":
-                logger.debug(f"Key Down: {key}")
-                pyautogui.keyDown(key)
-            elif command == "up":
-                logger.debug(f"Key Up: {key}")
-                pyautogui.keyUp(key)
-            else:
-                logger.warning(f"Unknown command: {command} for key {key}")
-    except Exception as e:
-        logger.error(f"Connection error with client {client_address}: {e}")
-    finally:
-        logger.info(f"Phone disconnected from {client_address[0]}:{client_address[1]}")
+        import qrcode
+
+        qrcode.make(url).show()
+    except Exception as error:  # a missing image viewer shouldn't stop the server
+        logger.warning("Could not show the QR code: %s", error)
+
 
 async def main():
-    parser = argparse.ArgumentParser(description="ROV WebSocket Remote Controller Server")
-    parser.add_argument("--host", default="0.0.0.0", help="Host interface to bind to (default: 0.0.0.0)")
-    parser.add_argument("--port", type=int, default=8765, help="Port to listen on (default: 8765)")
-    parser.add_argument("--no-qr", action="store_true", help="Disable launching the QR code popup image window")
+    parser = argparse.ArgumentParser(description="Use a phone as a keyboard")
+    parser.add_argument("--host", default="0.0.0.0", help="address to listen on")
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--no-qr", action="store_true", help="don't open a QR code")
     args = parser.parse_args()
 
-    local_ip = get_local_ip()
-    ws_url = f"ws://{local_ip}:{args.port}"
-    http_url = f"http://{local_ip}:{args.port}"
-
-    logger.info("WebSocket controller server initializing...")
-    logger.info(f"Listening on: {args.host}:{args.port}")
-    logger.info(f"WebSocket Controller URL: {ws_url}")
-    logger.info(f"Web Client URL:           {http_url}")
-
-    # Generate and display QR Code
-    if not args.no_qr:
-        logger.info("Generating QR code...")
-        try:
-            qr = qrcode.make(ws_url)
-            qr.show()
-            logger.info("QR code window opened. Scan with the mobile app or browser.")
-        except Exception as e:
-            logger.error(f"Failed to generate/display QR code: {e}")
-            logger.info("Proceeding server run without QR popup.")
-
-    # Locate the client index.html path relative to this script
-    current_dir = os.path.dirname(os.path.abspath(__file__))
-    client_html_path = os.path.join(current_dir, "client", "index.html")
-
-    # Run the combined HTTP and WebSocket server
-    async with websockets.serve(
-        handler,
-        args.host,
-        args.port,
-        ping_interval=20,
-        ping_timeout=30,
-        process_request=make_process_request(client_html_path)
-    ):
+    remote = RemoteKeyboard(system_keyboard(), secrets.token_urlsafe(12))
+    async with remote.serve(args.host, args.port):
+        address = get_local_ip() if args.host == "0.0.0.0" else args.host
+        url = f"http://{address}:{args.port}/?token={remote.token}"
+        print(f"\nOpen this on your phone, or scan the QR code:\n\n  {url}\n")
+        print("Anyone with this address can type on this PC until you stop the server.")
+        if not args.no_qr:
+            show_qr(url)
         await asyncio.Future()
 
+
 if __name__ == "__main__":
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s [%(levelname)s] %(message)s",
+        stream=sys.stdout,
+    )
     try:
         asyncio.run(main())
     except KeyboardInterrupt:
-        logger.info("Server stopped by user. Goodbye!")
+        print("Stopped.")
